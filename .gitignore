@@ -1,2 +1,4 @@
 # Cargo build artifacts and disposable test fixtures are generated locally.
 /target/
+# Locally installed Node tooling.
+/node_modules/

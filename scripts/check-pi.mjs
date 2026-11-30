@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,7 +45,12 @@ try {
         ),
     );
     run("tsc", ["-p", config]);
-    run("oxfmt", ["--check", "integrations/pi", "scripts", ".oxfmtrc.json"]);
+    // Oxfmt is the only locally installed dependency; see package.json.
+    const oxfmt = path.join(checkout, "node_modules", ".bin", "oxfmt");
+    await access(oxfmt).catch(() => {
+        throw new Error("oxfmt is not installed; run `pnpm install`");
+    });
+    run(oxfmt, ["--check", "integrations/pi", "scripts", ".oxfmtrc.json", "package.json"]);
     const tests = (await readdir(path.join(checkout, "integrations", "pi")))
         .filter((name) => name.endsWith(".test.mjs"))
         .sort()

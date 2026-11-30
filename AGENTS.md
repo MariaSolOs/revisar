@@ -35,13 +35,14 @@ changes and sending comments immediately to the agent, not general code review.
 ## Validation
 
 ```sh
+pnpm install # once, installs Oxfmt locally
 ./scripts/check
 ```
 
 This includes `cargo fmt`, Clippy with warnings denied, locked tests and release
 build, `tsc`, Oxfmt, and Node integration tests. For only the Pi checks after
 building, use `node scripts/check-pi.mjs`. Node.js 22.18+, globally installed Pi,
-`npm`, `tsc`, and `oxfmt` are required.
+`npm`, `pnpm`, and `tsc` are required. Oxfmt comes from `package.json` via pnpm.
 
 Python 3 is needed for PTY tests. Keep Cargo.lock checked in. Test fixtures stay
 under `target/`. There is no Git repository initialized in a fresh checkout
