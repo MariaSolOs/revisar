@@ -3,6 +3,7 @@ use crate::{
     diff::{Kind, Row, display_text},
     editor::{Editor, VimMode},
     theme::{self as t, Syntax},
+    tree::Entry,
     wrap::word_ranges,
 };
 use ratatui::{
@@ -166,11 +167,38 @@ impl Ui {
     }
 
     fn files(&mut self, frame: &mut Frame, app: &App, area: Rect) {
-        let items: Vec<_> = app
-            .snapshot
-            .files
-            .iter()
-            .map(|f| {
+        let files = &app.snapshot.files;
+        let entries = app.tree();
+        let selected = app.tree_row(&entries);
+        // Borders, highlight symbol, and one trailing space before the border.
+        let width = (area.width as usize).saturating_sub(2 + 1 + 1);
+        let items: Vec<_> = entries
+            .into_iter()
+            .map(|entry| {
+                let (index, name, depth) = match entry {
+                    Entry::Dir {
+                        name,
+                        depth,
+                        collapsed,
+                        ..
+                    } => {
+                        // The arrow and its space align the name with the
+                        // status letters of the directory's files.
+                        let indent = "  ".repeat(depth);
+                        let arrow = if collapsed { "\u{25b6} " } else { "\u{25bc} " };
+                        let available = width.saturating_sub(indent.width() + 2);
+                        return ListItem::new(Line::from(vec![
+                            Span::raw(indent),
+                            Span::styled(arrow, Style::default().fg(t::MUTED)),
+                            Span::styled(
+                                truncate_start(&display_text(&name), available),
+                                Style::default().fg(t::PURPLE).add_modifier(Modifier::BOLD),
+                            ),
+                        ]));
+                    }
+                    Entry::File { index, name, depth } => (index, name, depth),
+                };
+                let f = &files[index];
                 let color = match f.status {
                     'A' => t::GREEN,
                     'D' => t::RED,
@@ -186,20 +214,21 @@ impl Ui {
                 } else {
                     String::new()
                 };
-                // Borders, highlight symbol, status prefix, and one trailing
-                // space before the border; keep the end of long paths (the
-                // file name) visible by eliding the start.
-                let available = (area.width as usize)
-                    .saturating_sub(2 + 1 + 2 + 1)
+                // Status prefix and comment count; keep the end of long names
+                // visible by eliding the start.
+                let indent = "  ".repeat(depth);
+                let available = width
+                    .saturating_sub(indent.width() + 2)
                     .saturating_sub(suffix.width());
                 ListItem::new(Line::from(vec![
+                    Span::raw(indent),
                     Span::styled(format!("{} ", f.status), Style::default().fg(color)),
-                    Span::raw(truncate_start(&display_text(&f.path), available)),
+                    Span::raw(truncate_start(&display_text(&name), available)),
                     Span::styled(suffix, Style::default().fg(t::CYAN)),
                 ]))
             })
             .collect();
-        self.files.select((!items.is_empty()).then_some(app.file));
+        self.files.select(selected);
         frame.render_stateful_widget(
             List::new(items)
                 .block(block(" Files ", app.files_focused))
@@ -646,7 +675,7 @@ fn comment_hint(editor: &Editor) -> &'static str {
     }
 }
 const HELP_TITLE: &str = " Help - j/k scroll, ?/Esc close ";
-const HELP: &str = "NAVIGATE\n j/k or arrows    Move through lines / files / comments\n h/l               Horizontal diff scroll (nowrap only)\n w                 Toggle diff wrap / nowrap\n Ctrl-d/u          Half-page + center (summary: scroll body)\n g/G               First/last row\n <number>G         Center source line (new side, then old)\n                   Missing from diff: stay put; Esc cancels number\n Tab               Focus files or diff\n {/}               Previous/next file\n [/]               Previous/next hunk at viewport top\n / then n/N        Search all diffs; center next/prev match\n\nCOMMENT\n c                 Line comment (metadata: file comment)\n v then j/k, c     Range comment (one side, one hunk)\n C / a             File / general comment\n e                 Open line in nvim; reload diff on exit\n r                 Comment summary; Enter jumps to code\n i / d             Edit / delete selected comment\n Esc               Cancel selection / search\n\nCOMMENT EDITOR (VIM)\n                   Comments open in Insert mode\n Ctrl-s            Keep comment in memory (any mode)\n Enter             Insert: newline; Normal: keep comment\n Esc               Insert: Normal mode; Normal: discard edit\n h/j/k/l w/b 0/$   Move; d/c + motion deletes / changes\n i/a o/O           Insert before/after; open line below/above\n x / u / dd / cc   Delete char / undo / delete, change line\n\nFINISH\n S                 Send all comments and close\n q                 Cancel; confirm discarding comments\n\n? / Esc / q closes help.";
+const HELP: &str = "NAVIGATE\n j/k or arrows    Move through lines / files / comments\n h/l               Horizontal diff scroll (nowrap only)\n w                 Toggle diff wrap / nowrap\n Ctrl-d/u          Half-page + center (summary: scroll body)\n g/G               First/last row\n <number>G         Center source line (new side, then old)\n                   Missing from diff: stay put; Esc cancels number\n Tab               Focus files or diff (Enter: fold folder)\n {/}               Previous/next file\n [/]               Previous/next hunk at viewport top\n / then n/N        Search all diffs; center next/prev match\n\nCOMMENT\n c                 Line comment (metadata: file comment)\n v then j/k, c     Range comment (one side, one hunk)\n C / a             File / general comment\n e                 Open line in nvim; reload diff on exit\n r                 Comment summary; Enter jumps to code\n i / d             Edit / delete selected comment\n Esc               Cancel selection / search\n\nCOMMENT EDITOR (VIM)\n                   Comments open in Insert mode\n Ctrl-s            Keep comment in memory (any mode)\n Enter             Insert: newline; Normal: keep comment\n Esc               Insert: Normal mode; Normal: discard edit\n h/j/k/l w/b 0/$   Move; d/c + motion deletes / changes\n i/a o/O           Insert before/after; open line below/above\n x / u / dd / cc   Delete char / undo / delete, change line\n\nFINISH\n S                 Send all comments and close\n q                 Cancel; confirm discarding comments\n\n? / Esc / q closes help.";
 
 #[cfg(test)]
 mod tests {
@@ -675,7 +704,8 @@ mod tests {
         assert_eq!(truncate_start("abc", 0), "");
 
         let mut app = wrapping_app("x");
-        app.snapshot.files[0].path = "very/long/directory/structure/final_name.rs".into();
+        app.snapshot.files[0].path =
+            "very/long/directory/structure/that/nests/deeply/final_name_that_is_long.rs".into();
         let (width, height) = (100, 12);
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let mut ui = Ui::default();
@@ -687,7 +717,13 @@ mod tests {
             .collect();
         assert!(
             rows.iter()
-                .any(|r| r.contains("\u{2026}") && r.ends_with("final_name.rs \u{2502}")),
+                .any(|r| r.contains("\u{2026}") && r.ends_with("deeply \u{2502}")),
+            "{rows:#?}"
+        );
+        assert!(
+            rows.iter().any(|r| r.contains("\u{2026}")
+                && r.contains(">  A ")
+                && r.ends_with("is_long.rs \u{2502}")),
             "{rows:#?}"
         );
     }

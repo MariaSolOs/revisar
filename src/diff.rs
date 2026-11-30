@@ -356,6 +356,8 @@ impl Snapshot {
                 patch,
             });
         }
+        // The file list renders a directory tree; keep navigation in its order.
+        files.sort_by(|a, b| crate::tree::compare(&a.path, &b.path));
         Ok(files)
     }
 

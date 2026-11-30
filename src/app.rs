@@ -2,9 +2,13 @@ use crate::{
     diff::{Kind, Snapshot},
     editor::{Editor, VimMode},
     review::{Anchor, Comment, Side},
+    tree::{self, Entry},
 };
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
 #[derive(Clone, Default)]
 pub struct View {
@@ -58,6 +62,10 @@ pub struct App {
     pub comments: Vec<Comment>,
     pub mode: Mode,
     pub files_focused: bool,
+    // Directory paths collapsed in the file list.
+    pub collapsed: HashSet<String>,
+    // Directory selected in the file list; otherwise the current file is.
+    pub folder: Option<String>,
     pub selection: Option<usize>,
     pub summary: bool,
     pub wrap: bool,
@@ -82,6 +90,8 @@ impl App {
             comments: vec![],
             mode: Mode::Normal,
             files_focused: false,
+            collapsed: HashSet::new(),
+            folder: None,
             selection: None,
             summary: false,
             wrap: true,
@@ -295,6 +305,12 @@ impl App {
                     self.mode = Mode::Confirm(Confirmation::Delete(i));
                 }
             }
+            KeyCode::Enter if self.files_focused && self.folder.is_some() => {
+                let folder = self.folder.clone().unwrap_or_default();
+                if !self.collapsed.remove(&folder) {
+                    self.collapsed.insert(folder);
+                }
+            }
             KeyCode::Enter if self.files_focused => {
                 self.files_focused = false;
                 self.summary = false;
@@ -435,11 +451,62 @@ impl App {
     fn change_file(&mut self, file: usize) {
         self.file = file.min(self.snapshot.files.len().saturating_sub(1));
         self.selection = None;
+        self.folder = None;
+        // Expand the directories containing the newly shown file.
+        if let Some(f) = self.snapshot.files.get(self.file) {
+            let path = &f.path;
+            self.collapsed
+                .retain(|d| !(path.starts_with(d.as_str()) && path[d.len()..].starts_with('/')));
+        }
+    }
+
+    /// Visible file list rows.
+    pub fn tree(&self) -> Vec<Entry> {
+        tree::entries(
+            self.snapshot.files.iter().map(|f| f.path.as_str()),
+            &self.collapsed,
+        )
+    }
+
+    /// Selected file list row: the selected folder, else the current file, else
+    /// the collapsed folder hiding it.
+    pub fn tree_row(&self, entries: &[Entry]) -> Option<usize> {
+        let folder = self.folder.as_deref().and_then(|folder| {
+            entries
+                .iter()
+                .position(|e| matches!(e, Entry::Dir { path, .. } if path == folder))
+        });
+        let path = self.snapshot.files.get(self.file)?.path.as_str();
+        folder
+            .or_else(|| {
+                entries
+                    .iter()
+                    .position(|e| matches!(e, Entry::File { index, .. } if *index == self.file))
+            })
+            .or_else(|| {
+                entries.iter().position(|e| {
+                    matches!(e, Entry::Dir { path: d, collapsed: true, .. }
+                        if path.starts_with(d.as_str()) && path[d.len()..].starts_with('/'))
+                })
+            })
     }
 
     fn move_by(&mut self, delta: isize) {
         if self.files_focused {
-            self.change_file(self.file.saturating_add_signed(delta));
+            let entries = self.tree();
+            let Some(row) = self.tree_row(&entries) else {
+                return;
+            };
+            let row = row
+                .saturating_add_signed(delta)
+                .min(entries.len().saturating_sub(1));
+            match &entries[row] {
+                Entry::Dir { path, .. } => {
+                    self.folder = Some(path.clone());
+                    self.selection = None;
+                }
+                Entry::File { index, .. } => self.change_file(*index),
+            }
         } else if self.summary {
             self.comment = self
                 .comment
@@ -653,6 +720,47 @@ mod tests {
             KeyModifiers::NONE,
         )))
     }
+    #[test]
+    fn file_list_selects_folders_and_enter_collapses_them() {
+        let mut a = app();
+        let file = a.snapshot.files[0].clone();
+        a.snapshot.files = ["README.md", "src/a.rs", "src/b.rs", "tests/c.rs"]
+            .map(|path| crate::diff::FileDiff {
+                path: path.into(),
+                ..file.clone()
+            })
+            .into();
+        a.views = vec![View::default(); 4];
+        a.files_focused = true;
+        let enter = |a: &mut App| a.event(Event::Key(KeyCode::Enter.into()));
+        press(&mut a, 'j');
+        assert_eq!(a.folder.as_deref(), Some("src"));
+        assert_eq!(a.file, 0);
+        enter(&mut a);
+        assert!(a.files_focused && a.collapsed.contains("src"));
+        assert_eq!(a.tree().len(), 4);
+        press(&mut a, 'j');
+        assert_eq!(a.folder.as_deref(), Some("tests"));
+        press(&mut a, 'j');
+        assert_eq!((a.folder.as_deref(), a.file), (None, 3));
+        press(&mut a, 'k');
+        press(&mut a, 'k');
+        enter(&mut a);
+        assert!(a.collapsed.is_empty());
+        press(&mut a, 'j');
+        assert_eq!((a.folder.as_deref(), a.file), (None, 1));
+        // A hidden current file selects its collapsed folder; file jumps reveal it.
+        a.collapsed.insert("src".into());
+        assert_eq!(a.tree_row(&a.tree()), Some(1));
+        a.files_focused = false;
+        press(&mut a, '}');
+        assert_eq!(a.file, 2);
+        assert!(a.collapsed.is_empty());
+        a.files_focused = true;
+        enter(&mut a);
+        assert!(!a.files_focused);
+    }
+
     #[test]
     fn wrap_toggle_is_session_wide_and_does_not_consume_editor_input() {
         let mut a = app();
