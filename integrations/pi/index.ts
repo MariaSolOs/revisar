@@ -1,12 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import {
-    access,
-    mkdtemp,
-    readFile,
-    rm,
-    stat,
-    writeFile,
-} from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -30,9 +23,7 @@ function quote(value: string): string {
 function parseRepo(args: string): string | undefined {
     const raw = args.trim();
     if (!raw) return undefined;
-    const match = raw.match(
-        /^--repo(?:\s+|=)(?:"([^"]*)"|'([^']*)'|([^\s"']+))$/,
-    );
+    const match = raw.match(/^--repo(?:\s+|=)(?:"([^"]*)"|'([^']*)'|([^\s"']+))$/);
     const repo = match?.[1] ?? match?.[2] ?? match?.[3];
     if (!repo || repo.startsWith("--")) {
         throw new Error("Usage: /revisar [--repo <path>]");
@@ -42,11 +33,7 @@ function parseRepo(args: string): string | undefined {
     return repo;
 }
 
-async function run(
-    file: string,
-    args: string[],
-    input?: string,
-): Promise<void> {
+async function run(file: string, args: string[], input?: string): Promise<void> {
     // execFile's promise does not expose stdin, so supply input via its child.
     const pending = exec(file, args, {
         timeout: 10_000,
@@ -61,8 +48,7 @@ async function readOptional(file: string): Promise<string | undefined> {
     try {
         return await readFile(file, "utf8");
     } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT")
-            return undefined;
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
         throw error;
     }
 }
@@ -106,8 +92,7 @@ async function copyWayland(command: string): Promise<void> {
             child.on("error", reject);
             child.stdin.on("error", reject);
             child.on("exit", (code) => {
-                if (code !== 0)
-                    reject(new Error(`wl-copy exited with status ${code}`));
+                if (code !== 0) reject(new Error(`wl-copy exited with status ${code}`));
             });
             child.stdin.end(command, () => setTimeout(resolve, 200));
         });
@@ -144,27 +129,13 @@ end run`,
     } else if (process.platform === "linux") {
         // Replace the new tab's shell so it exits when the wrapper finishes.
         await copyWayland(`exec /bin/sh ${quote(script)}`);
-        await run("hyprctl", [
-            "dispatch",
-            "sendshortcut",
-            "ALT SHIFT,T,activewindow",
-        ]);
+        await run("hyprctl", ["dispatch", "sendshortcut", "ALT SHIFT,T,activewindow"]);
         await sleep(400);
-        await run("hyprctl", [
-            "dispatch",
-            "sendshortcut",
-            "ALT SHIFT,P,activewindow",
-        ]);
+        await run("hyprctl", ["dispatch", "sendshortcut", "ALT SHIFT,P,activewindow"]);
         await sleep(100);
-        await run("hyprctl", [
-            "dispatch",
-            "sendshortcut",
-            ",Return,activewindow",
-        ]);
+        await run("hyprctl", ["dispatch", "sendshortcut", ",Return,activewindow"]);
     } else {
-        throw new Error(
-            "The revisar extension requires macOS or Linux/Hyprland with Ghostty",
-        );
+        throw new Error("The revisar extension requires macOS or Linux/Hyprland with Ghostty");
     }
 }
 
@@ -210,10 +181,7 @@ export default function revisarExtension(pi: ExtensionAPI) {
             "Review working-tree and branch changes in a Ghostty tab. Send passes comments directly to this agent; cancel discards them. Usage: /revisar [--repo <path>]",
         handler: async (args, ctx) => {
             if (ctx.mode !== "tui") {
-                ctx.ui.notify(
-                    "/revisar requires interactive Pi and Ghostty",
-                    "error",
-                );
+                ctx.ui.notify("/revisar requires interactive Pi and Ghostty", "error");
                 return;
             }
             let repo: string | undefined;
@@ -228,9 +196,7 @@ export default function revisarExtension(pi: ExtensionAPI) {
             // so it takes priority; the session cwd is only a fallback.
             const launchCwd = process.cwd();
             const targetCwd = repo ? path.resolve(launchCwd, repo) : launchCwd;
-            const candidates = repo
-                ? [targetCwd]
-                : [...new Set([launchCwd, ctx.cwd])];
+            const candidates = repo ? [targetCwd] : [...new Set([launchCwd, ctx.cwd])];
             if (active) {
                 ctx.ui.notify("A revisar review is already open", "warning");
                 return;
@@ -257,9 +223,7 @@ export default function revisarExtension(pi: ExtensionAPI) {
                         if (!(await stat(targetCwd)).isDirectory())
                             throw new Error("path is not a directory");
                     } catch (error) {
-                        throw new Error(
-                            `Invalid --repo ${targetCwd}: ${(error as Error).message}`,
-                        );
+                        throw new Error(`Invalid --repo ${targetCwd}: ${(error as Error).message}`);
                     }
                 }
                 await access(REVISAR, constants.X_OK).catch(() => {
@@ -272,20 +236,17 @@ export default function revisarExtension(pi: ExtensionAPI) {
                 let discoveryError: unknown;
                 for (const cwd of candidates) {
                     try {
-                        const result = await exec(
-                            "git",
-                            ["rev-parse", "--show-toplevel"],
-                            { cwd, timeout: 10_000, signal },
-                        );
+                        const result = await exec("git", ["rev-parse", "--show-toplevel"], {
+                            cwd,
+                            timeout: 10_000,
+                            signal,
+                        });
                         root = result.stdout.replace(/\n$/, "");
                         break;
                     } catch (error) {
                         // Only fall back on Git's discovery failure, not
                         // missing Git or cancellation.
-                        if (
-                            signal.aborted ||
-                            (error as { code?: unknown }).code !== 128
-                        )
+                        if (signal.aborted || (error as { code?: unknown }).code !== 128)
                             throw error;
                         discoveryError ??= error;
                     }
@@ -296,12 +257,7 @@ export default function revisarExtension(pi: ExtensionAPI) {
                     if (repo) throw error;
                     root = os.homedir();
                     const candidate = path.join(root, ".cfg");
-                    if (
-                        !(
-                            await stat(candidate).catch(() => undefined)
-                        )?.isDirectory()
-                    )
-                        throw error;
+                    if (!(await stat(candidate).catch(() => undefined))?.isDirectory()) throw error;
                     // Supplying both paths supports a truly bare repository too.
                     await exec(
                         "git",
@@ -314,15 +270,10 @@ export default function revisarExtension(pi: ExtensionAPI) {
                         { cwd: root, timeout: 10_000, signal },
                     );
                     gitDir = candidate;
-                    ctx.ui.notify(
-                        `Using dotfiles repository: ${gitDir}`,
-                        "info",
-                    );
+                    ctx.ui.notify(`Using dotfiles repository: ${gitDir}`, "info");
                 }
                 signal.throwIfAborted();
-                const dir = await mkdtemp(
-                    path.join(os.tmpdir(), "pi-revisar-"),
-                );
+                const dir = await mkdtemp(path.join(os.tmpdir(), "pi-revisar-"));
                 review.dir = dir;
                 const script = path.join(dir, "run.sh");
                 await writeFile(script, wrapper(root, dir, gitDir), {
@@ -340,22 +291,13 @@ export default function revisarExtension(pi: ExtensionAPI) {
                     const raw = await readOptional(path.join(dir, "status"));
                     if (raw !== undefined) {
                         if (!/^\d+$/.test(raw))
-                            throw new Error(
-                                "Invalid revisar exit status; no feedback sent",
-                            );
+                            throw new Error("Invalid revisar exit status; no feedback sent");
                         status = Number(raw);
                         break;
                     }
-                    if (
-                        !started &&
-                        (await readOptional(path.join(dir, "started"))) !==
-                            undefined
-                    ) {
+                    if (!started && (await readOptional(path.join(dir, "started"))) !== undefined) {
                         started = true;
-                        ctx.ui.setStatus(
-                            "revisar",
-                            "Reviewing in Ghostty - S sends, q cancels",
-                        );
+                        ctx.ui.setStatus("revisar", "Reviewing in Ghostty - S sends, q cancels");
                     }
                     if (!started && Date.now() >= startDeadline) {
                         throw new Error(
@@ -375,17 +317,12 @@ export default function revisarExtension(pi: ExtensionAPI) {
                     return;
                 }
                 if (status !== 0) {
-                    const error = (
-                        await readOptional(path.join(dir, "error"))
-                    )?.trim();
+                    const error = (await readOptional(path.join(dir, "error")))?.trim();
                     throw new Error(
-                        error ||
-                            `revisar exited with status ${status}; no feedback sent`,
+                        error || `revisar exited with status ${status}; no feedback sent`,
                     );
                 }
-                feedback = (
-                    await readFile(path.join(dir, "feedback.md"), "utf8")
-                ).trim();
+                feedback = (await readFile(path.join(dir, "feedback.md"), "utf8")).trim();
                 signal.throwIfAborted();
                 if (!feedback) {
                     ctx.ui.notify("Review finished with no comments", "info");
@@ -393,9 +330,7 @@ export default function revisarExtension(pi: ExtensionAPI) {
                 }
                 if (ctx.sessionManager.getSessionId() !== sessionId) {
                     feedback = undefined;
-                    throw new Error(
-                        "The Pi conversation changed; no feedback sent",
-                    );
+                    throw new Error("The Pi conversation changed; no feedback sent");
                 }
                 await pi.sendUserMessage(feedback, { deliverAs: "followUp" });
                 handedOff = true;
@@ -405,10 +340,7 @@ export default function revisarExtension(pi: ExtensionAPI) {
                     // Keep failed handoff text in Pi's editor, never on disk.
                     // It remains visible and editable instead of silently lost.
                     if (feedback && !handedOff) ctx.ui.setEditorText(feedback);
-                    ctx.ui.notify(
-                        `revisar: ${(error as Error).message}`,
-                        "error",
-                    );
+                    ctx.ui.notify(`revisar: ${(error as Error).message}`, "error");
                 }
             } finally {
                 if (tabId) {
@@ -423,8 +355,7 @@ export default function revisarExtension(pi: ExtensionAPI) {
                     }
                 }
                 if (!signal.aborted) ctx.ui.setStatus("revisar", undefined);
-                if (review.dir)
-                    await rm(review.dir, { recursive: true, force: true });
+                if (review.dir) await rm(review.dir, { recursive: true, force: true });
                 if (active === review) active = undefined;
             }
         },

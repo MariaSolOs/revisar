@@ -13,9 +13,7 @@ function run(command, args) {
     });
     if (result.error) throw result.error;
     if (result.status !== 0)
-        throw new Error(
-            `${command} failed (${result.signal ?? result.status})`,
-        );
+        throw new Error(`${command} failed (${result.signal ?? result.status})`);
 }
 
 try {
@@ -35,9 +33,7 @@ try {
                     noEmit: true,
                     skipLibCheck: true,
                     paths: {
-                        "@earendil-works/pi-coding-agent": [
-                            path.join(pi, "dist", "index.d.ts"),
-                        ],
+                        "@earendil-works/pi-coding-agent": [path.join(pi, "dist", "index.d.ts")],
                     },
                     typeRoots: [path.join(pi, "node_modules", "@types")],
                     types: ["node"],
@@ -49,21 +45,12 @@ try {
         ),
     );
     run("tsc", ["-p", config]);
-    run("prettier", [
-        "--check",
-        "integrations/pi",
-        "scripts",
-        ".prettierrc.json",
-    ]);
+    run("oxfmt", ["--check", "integrations/pi", "scripts", ".oxfmtrc.json"]);
     const tests = (await readdir(path.join(checkout, "integrations", "pi")))
         .filter((name) => name.endsWith(".test.mjs"))
         .sort()
         .map((name) => path.join("integrations", "pi", name));
-    run(process.execPath, [
-        "--experimental-test-module-mocks",
-        "--test",
-        ...tests,
-    ]);
+    run(process.execPath, ["--experimental-test-module-mocks", "--test", ...tests]);
 } catch (error) {
     console.error(`revisar Pi checks: ${error.message}`);
     process.exitCode = 1;

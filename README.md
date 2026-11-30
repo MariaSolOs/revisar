@@ -207,7 +207,7 @@ the Pi dotfiles fallback sets these variables only for the review process.
 
 This runs Rust formatting, Clippy, all Rust tests, a release build, and the Pi
 integration checks together. It requires Python 3, Node.js 22.18+, `npm`, a globally
-installed Pi, `tsc`, and `prettier`. No dependencies are downloaded by the Pi
+installed Pi, `tsc`, and `oxfmt`. No dependencies are downloaded by the Pi
 checks: they discover the installed Pi through `npm root -g` (or `PI_PACKAGE_DIR`)
 and generate machine-specific type paths only under `target/`.
 

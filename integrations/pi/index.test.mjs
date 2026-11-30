@@ -2,14 +2,7 @@
 // Ghostty's native API is mocked; the generated shell wrapper executes for real.
 import assert from "node:assert/strict";
 import { execFile as realExecFile, spawn } from "node:child_process";
-import {
-    access,
-    mkdir,
-    mkdtemp,
-    readFile,
-    rm,
-    writeFile,
-} from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -67,11 +60,7 @@ execFile[promisify.custom] = (file, args, options) => {
                 return { stdout: "", stderr: "" };
             }
             assert(args[1].includes("set wait after command of cfg to false"));
-            assert(
-                args[1].includes(
-                    "new tab in front window with configuration cfg",
-                ),
-            );
+            assert(args[1].includes("new tab in front window with configuration cfg"));
             scenario.command = args[2];
             const script = scenario.command.match(/^\/bin\/sh '(.*)'$/)[1];
             scenario.dir = path.dirname(script);
@@ -85,25 +74,17 @@ execFile[promisify.custom] = (file, args, options) => {
             } else {
                 const fake = path.join(scenario.dir, "fake.sh");
                 await writeFile(fake, scenario.program);
-                const executableWrapper = source.replace(
-                    quote(binary),
-                    `/bin/sh ${quote(fake)}`,
-                );
+                const executableWrapper = source.replace(quote(binary), `/bin/sh ${quote(fake)}`);
                 await writeFile(script, executableWrapper);
                 // Nonzero revisar status belongs in the marker, not Ghostty's
                 // process exit status. Even cancel/error must exit cleanly.
                 await realExec("/bin/sh", [script]);
-                scenario.status = await readFile(
-                    path.join(scenario.dir, "status"),
-                    "utf8",
-                );
+                scenario.status = await readFile(path.join(scenario.dir, "status"), "utf8");
             }
             return { stdout: "review-tab-id\n", stderr: "" };
         }
         await finished;
-        throw new Error(
-            `Unexpected command: ${file}: ${Buffer.concat(chunks)}`,
-        );
+        throw new Error(`Unexpected command: ${file}: ${Buffer.concat(chunks)}`);
     })();
     pending.child = { stdin };
     return pending;
@@ -113,9 +94,7 @@ const { default: extension } = await import("./index.ts");
 
 async function setup(t, options = {}) {
     // An awkward repo path also exercises the wrapper's shell quoting.
-    const root = await mkdtemp(
-        path.join(checkout, "target", "revisar-test-'repo-"),
-    );
+    const root = await mkdtemp(path.join(checkout, "target", "revisar-test-'repo-"));
     scenario = {
         root,
         program: "printf 'review feedback\\n'\nexit 0\n",
@@ -135,8 +114,7 @@ async function setup(t, options = {}) {
         if (previousHome === undefined) delete process.env.HOME;
         else process.env.HOME = previousHome;
         await rm(root, { recursive: true, force: true });
-        if (current.dir)
-            await rm(current.dir, { recursive: true, force: true });
+        if (current.dir) await rm(current.dir, { recursive: true, force: true });
     });
     let handler;
     let shutdown;
@@ -184,9 +162,7 @@ async function setup(t, options = {}) {
 test("explicit send delivers once, then removes transport", async (t) => {
     const h = await setup(t);
     await h.run();
-    assert.deepEqual(h.sent, [
-        { text: "review feedback", options: { deliverAs: "followUp" } },
-    ]);
+    assert.deepEqual(h.sent, [{ text: "review feedback", options: { deliverAs: "followUp" } }]);
     assert.equal(scenario.gitCwd, h.ctx.cwd);
     assert.equal(h.statuses.at(-1), undefined);
     assert.equal(scenario.status, "0");
@@ -203,11 +179,7 @@ test("cancel and error never deliver even if stdout contains text", async (t) =>
         assert.equal(scenario.status, String(code));
         assert.deepEqual(scenario.closed, ["review-tab-id"]);
         assert.equal(h.sent.length, 0);
-        assert(
-            h.notifications.some((n) =>
-                n.includes(code === 2 ? "cancelled" : "failure"),
-            ),
-        );
+        assert(h.notifications.some((n) => n.includes(code === 2 ? "cancelled" : "failure")));
         await assert.rejects(access(scenario.dir), { code: "ENOENT" });
     }
 });
@@ -246,11 +218,7 @@ test("tab-close failure does not suppress submitted feedback", async (t) => {
     await h.run();
     assert.equal(h.sent.length, 1);
     assert.deepEqual(scenario.closed, ["review-tab-id"]);
-    assert(
-        h.notifications.some((n) =>
-            n.includes("Could not close the revisar tab"),
-        ),
-    );
+    assert(h.notifications.some((n) => n.includes("Could not close the revisar tab")));
     await assert.rejects(access(scenario.dir), { code: "ENOENT" });
 });
 
@@ -270,10 +238,7 @@ test("--repo resolves paths from Pi's launch directory and runs the wrapper in t
         ["single quotes", () => "--repo '../other repo'"],
         ["double quotes", () => '--repo="../other repo"'],
         ["absolute with apostrophe", (root) => `--repo "${root}/other's repo"`],
-        [
-            "home",
-            (root) => `--repo "~/${path.relative(os.homedir(), root)}/other"`,
-        ],
+        ["home", (root) => `--repo "~/${path.relative(os.homedir(), root)}/other"`],
         ["home only", () => "--repo=~"],
     ];
     for (const [name, args] of cases) {
@@ -293,14 +258,9 @@ test("--repo resolves paths from Pi's launch directory and runs the wrapper in t
             );
             await mkdir(target);
             await h.run(args(root));
-            assert.equal(
-                scenario.gitCwd,
-                name === "home only" ? os.homedir() : target,
-            );
+            assert.equal(scenario.gitCwd, name === "home only" ? os.homedir() : target);
             // The mock reports a parent Git root, as for a repo subdirectory.
-            assert.deepEqual(h.sent, [
-                { text: root, options: { deliverAs: "followUp" } },
-            ]);
+            assert.deepEqual(h.sent, [{ text: root, options: { deliverAs: "followUp" } }]);
             assert.equal(h.ctx.cwd, path.join(root, "stored-session"));
             await assert.rejects(access(scenario.dir), { code: "ENOENT" });
         });
@@ -346,10 +306,7 @@ test("invalid --repo arguments never inspect Git or launch", async (t) => {
         "--repo='mismatched\"",
     ]) {
         await h.run(args);
-        assert.match(
-            h.notifications.at(-1),
-            /Usage: \/revisar \[--repo <path>\]/,
-        );
+        assert.match(h.notifications.at(-1), /Usage: \/revisar \[--repo <path>\]/);
     }
     assert.equal(scenario.gitCwd, undefined);
     assert.equal(scenario.command, undefined);
@@ -379,8 +336,7 @@ test("missing paths, files, and non-repositories do not launch", async (t) => {
 test("dotfiles discovery passes bare-repo context and tracked-only mode into the real wrapper", async (t) => {
     const h = await setup(t, {
         gitError: true,
-        program:
-            'printf "%s\\n%s\\n%s\\n" "$GIT_DIR" "$GIT_WORK_TREE" "$REVISAR_TRACKED_ONLY"\n',
+        program: 'printf "%s\\n%s\\n%s\\n" "$GIT_DIR" "$GIT_WORK_TREE" "$REVISAR_TRACKED_ONLY"\n',
     });
     await mkdir(path.join(os.homedir(), ".cfg"));
     await h.run();
@@ -391,11 +347,7 @@ test("dotfiles discovery passes bare-repo context and tracked-only mode into the
             options: { deliverAs: "followUp" },
         },
     ]);
-    assert.ok(
-        h.notifications.some((text) =>
-            text.includes("Using dotfiles repository"),
-        ),
-    );
+    assert.ok(h.notifications.some((text) => text.includes("Using dotfiles repository")));
     scenario.dotfiles = false;
     await h.run("--repo .");
     assert.equal(scenario.dotfiles, false);

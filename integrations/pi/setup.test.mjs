@@ -22,9 +22,7 @@ import { piPackage } from "../../scripts/pi-package.mjs";
 const exec = promisify(execFile);
 const source = fileURLToPath(new URL("../../", import.meta.url));
 const { loadExtensions, clearExtensionCache } = await import(
-    pathToFileURL(
-        path.join(piPackage(), "dist", "core", "extensions", "loader.js"),
-    ).href
+    pathToFileURL(path.join(piPackage(), "dist", "core", "extensions", "loader.js")).href
 );
 
 async function fixture(t, { xdg = true, customAgentDir = true } = {}) {
@@ -32,9 +30,7 @@ async function fixture(t, { xdg = true, customAgentDir = true } = {}) {
     const dir = await mkdtemp(path.join(source, "target", "pi-setup-"));
     const home = path.join(dir, "home");
     const checkout = path.join(dir, "checkout '界 #percent%\nspace");
-    const stateHome = xdg
-        ? path.join(dir, "state")
-        : path.join(home, ".local", "state");
+    const stateHome = xdg ? path.join(dir, "state") : path.join(home, ".local", "state");
     const agentDir = customAgentDir
         ? path.join(dir, "pi profile")
         : path.join(home, ".pi", "agent");
@@ -89,14 +85,10 @@ export default function (pi) {
 }
 
 async function setup(f) {
-    return exec(
-        process.execPath,
-        [path.join(f.checkout, "scripts", "setup-pi.mjs")],
-        {
-            cwd: f.home,
-            env: f.env,
-        },
-    );
+    return exec(process.execPath, [path.join(f.checkout, "scripts", "setup-pi.mjs")], {
+        cwd: f.home,
+        env: f.env,
+    });
 }
 
 async function load(f) {
@@ -125,23 +117,14 @@ test("setup is cwd-independent, private, idempotent, and path-independent", asyn
     const f = await fixture(t);
     await setup(f);
     const expected = { checkout: await realpath(f.checkout) };
-    assert.deepEqual(
-        JSON.parse(await readFile(f.registration, "utf8")),
-        expected,
-    );
-    const template = await readFile(
-        path.join(source, "integrations", "pi", "loader.ts"),
-        "utf8",
-    );
+    assert.deepEqual(JSON.parse(await readFile(f.registration, "utf8")), expected);
+    const template = await readFile(path.join(source, "integrations", "pi", "loader.ts"), "utf8");
     assert.equal(await readFile(f.loader, "utf8"), template);
     assert(!template.includes(f.checkout));
     assert.equal((await stat(f.registration)).mode & 0o077, 0);
     assert.equal((await load(f)).description, "v1");
     await setup(f);
-    assert.deepEqual(
-        JSON.parse(await readFile(f.registration, "utf8")),
-        expected,
-    );
+    assert.deepEqual(JSON.parse(await readFile(f.registration, "utf8")), expected);
     assert.equal((await load(f)).description, "v1");
 });
 
@@ -179,18 +162,10 @@ test("default Pi and state directories work with a relative XDG value ignored", 
 test("synced loader gives actionable help before registration and for invalid state", async (t) => {
     const f = await fixture(t);
     await mkdir(path.dirname(f.loader), { recursive: true });
-    await copyFile(
-        path.join(source, "integrations", "pi", "loader.ts"),
-        f.loader,
-    );
+    await copyFile(path.join(source, "integrations", "pi", "loader.ts"), f.loader);
     await assertSetupMessage(f);
     await setup(f);
-    for (const contents of [
-        "{invalid",
-        "null",
-        "{}",
-        '{"checkout":"relative/path"}',
-    ]) {
+    for (const contents of ["{invalid", "null", "{}", '{"checkout":"relative/path"}']) {
         await writeFile(f.registration, contents);
         await assertSetupMessage(f);
     }
@@ -202,10 +177,7 @@ test("setup never replaces an unmanaged extension or changes existing registrati
     const registration = await readFile(f.registration, "utf8");
     const custom = "// Hand-maintained extension\n";
     await writeFile(f.loader, custom);
-    await assert.rejects(
-        setup(f),
-        /Refusing to replace an unmanaged extension/,
-    );
+    await assert.rejects(setup(f), /Refusing to replace an unmanaged extension/);
     assert.equal(await readFile(f.loader, "utf8"), custom);
     assert.equal(await readFile(f.registration, "utf8"), registration);
 });
@@ -229,9 +201,7 @@ test("the real implementation resolves its binary from the registered checkout",
     });
     assert.equal(messages.length, 1);
     assert(messages[0].includes("cargo build --release --locked"));
-    const registered = JSON.parse(
-        await readFile(f.registration, "utf8"),
-    ).checkout;
+    const registered = JSON.parse(await readFile(f.registration, "utf8")).checkout;
     const quoted = `'${`${registered}/`.replace(/'/g, `'\\''`)}'`;
     assert(messages[0].includes(`cd ${quoted} && cargo build`), messages[0]);
 });

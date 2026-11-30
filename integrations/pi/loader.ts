@@ -15,20 +15,12 @@ export default async function loadRevisar(pi: ExtensionAPI) {
     let factory: (pi: ExtensionAPI) => void | Promise<void>;
     try {
         const config = JSON.parse(await readFile(registration, "utf8"));
-        if (
-            typeof config?.checkout !== "string" ||
-            !path.isAbsolute(config.checkout)
-        ) {
+        if (typeof config?.checkout !== "string" || !path.isAbsolute(config.checkout)) {
             throw new Error("checkout must be an absolute path");
         }
         // Pi loads this through jiti with module caching disabled. Keep the
         // dynamic import inside the factory so /reload rereads the registration.
-        const entry = path.join(
-            config.checkout,
-            "integrations",
-            "pi",
-            "index.ts",
-        );
+        const entry = path.join(config.checkout, "integrations", "pi", "index.ts");
         const module = await import(pathToFileURL(entry).href);
         if (typeof module.default !== "function") {
             throw new Error("registered extension has no default factory");
@@ -38,8 +30,7 @@ export default async function loadRevisar(pi: ExtensionAPI) {
         // Synced Pi config should remain usable on a new computer before this
         // checkout is registered, or after it has moved/disappeared.
         pi.registerCommand("revisar", {
-            description:
-                "Register the local revisar checkout to enable reviews",
+            description: "Register the local revisar checkout to enable reviews",
             handler: async (_args, ctx) => {
                 ctx.ui.notify(
                     `revisar is not configured: ${(error as Error).message}. Run node scripts/setup-pi.mjs from your revisar checkout, then /reload. Registration: ${registration}`,
