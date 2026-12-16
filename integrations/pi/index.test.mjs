@@ -80,6 +80,20 @@ execFile[promisify.custom] = (file, args, options) => {
                     });
                 return { stdout: "", stderr: "" };
             }
+            if (args[0] === "whoami") {
+                assert.deepEqual(args, ["whoami", "--json"]);
+                return { stdout: JSON.stringify({ session_id: "session:pi" }), stderr: "" };
+            }
+            if (args[0] === "do") {
+                assert.deepEqual(args.slice(0, 3), [
+                    "do",
+                    "session.select",
+                    "session_id=session:pi",
+                ]);
+                scenario.focused.push(args[3]);
+                if (scenario.focusError) throw new Error("Focus denied");
+                return { stdout: "", stderr: "" };
+            }
             assert.deepEqual(args.slice(0, 5), ["window", "new", "revisar", "-c", scenario.root]);
             assert.deepEqual(args.slice(5, 8), ["--json", "--", "/bin/sh"]);
             scenario.command = args.slice(7).join(" ");
@@ -123,6 +137,7 @@ async function setup(t, options = {}) {
         root,
         program: "printf 'review feedback\\n'\nexit 0\n",
         closed: [],
+        focused: [],
         gitCwds: [],
         ...options,
     };
@@ -194,12 +209,16 @@ test("explicit send delivers once, then removes transport", async (t) => {
     await assert.rejects(access(scenario.dir), { code: "ENOENT" });
 });
 
-test("inside Rex, reviews in a new Rex tab and tolerates it closing itself", async (t) => {
+test("inside Rex, reviews in a focused Rex tab and tolerates focus failing or the tab closing itself", async (t) => {
     process.env.REX_BLOCK = "block:pi";
     t.after(() => delete process.env.REX_BLOCK);
-    for (const rexTabGone of [false, true]) {
-        const h = await setup(t, { rexTabGone });
+    for (const [rexTabGone, focusError] of [
+        [false, false],
+        [true, true],
+    ]) {
+        const h = await setup(t, { rexTabGone, focusError });
         await h.run();
+        assert.deepEqual(scenario.focused, ["window_id=window:review"]);
         assert.deepEqual(h.sent, [{ text: "review feedback", options: { deliverAs: "followUp" } }]);
         assert.equal(scenario.status, "0");
         assert.deepEqual(scenario.closed, ["window:review"]);

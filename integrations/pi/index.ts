@@ -132,6 +132,7 @@ async function openTerminal(root: string, script: string): Promise<ReviewTab | u
             // Reported below.
         }
         if (typeof id !== "string" || !id) throw new Error("Rex did not return the review tab ID");
+        await focusRexTab(id);
         return { terminal: "rex", id };
     }
     if (process.platform === "darwin") {
@@ -170,6 +171,24 @@ end run`,
         throw new Error(
             "The revisar extension requires Rex, or macOS or Linux/Hyprland with Ghostty",
         );
+    }
+}
+
+async function focusRexTab(windowId: string): Promise<void> {
+    // `window new` only makes the tab active on the server; the Rex app keeps
+    // showing Pi's tab. Ask the app to select it, like Ghostty's new tab.
+    // Focus is a convenience: the review works without it.
+    try {
+        const whoami = await exec("rex", ["whoami", "--json"], { timeout: 10_000 });
+        const session: unknown = JSON.parse(whoami.stdout).session_id;
+        if (typeof session !== "string" || !session) return;
+        await exec(
+            "rex",
+            ["do", "session.select", `session_id=${session}`, `window_id=${windowId}`],
+            { timeout: 10_000 },
+        );
+    } catch {
+        // Leave the review running in the background tab.
     }
 }
 
