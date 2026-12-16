@@ -46,7 +46,7 @@ Do not also add the implementation to Pi's `settings.json`: that would register
 set it up instead of breaking Pi startup.
 
 In Pi, run `/reload`, then `/revisar` after the agent has finished. A new Ghostty
-tab opens. Write comments, then press **S** to send the whole review immediately
+(or Rex) tab opens. Write comments, then press **S** to send the whole review immediately
 to the same Pi conversation and close the tab. **q** cancels; comments require
 confirmation before being discarded. Your existing `/tuicr` extension is untouched.
 
@@ -62,9 +62,14 @@ An explicit `--repo` never switches to the fallback. Feedback still goes to the
 same conversation and includes the reviewed repository's root; Pi's working
 directory is unchanged.
 
-On macOS, the launcher uses Ghostty 1.3's native AppleScript API and needs
-Automation permission to control Ghostty. The wrapper runs as the new tab's
-command with `wait after command` disabled. Cleanup closes that tab by its
+When Pi runs inside Rex (`REX_BLOCK` is set and `TERM_PROGRAM` is not
+`ghostty`), the launcher uses `rex window new` to open the review tab in Pi's
+own Rex session, running the wrapper as the tab's program. Cleanup closes that
+tab by its window ID with `rex window close` if it is still open.
+
+Otherwise, on macOS, the launcher uses Ghostty 1.3's native AppleScript API
+and needs Automation permission to control Ghostty. The wrapper runs as the new
+tab's command with `wait after command` disabled. Cleanup closes that tab by its
 stable ID if it is still open, never whichever tab happens to be focused. The
 clipboard is untouched. Linux uses Hyprland's `hyprctl`, `wl-copy`, and your
 `alt+shift+t` / `alt+shift+p` bindings to launch an `exec` wrapper; that path
@@ -226,7 +231,7 @@ Tests create disposable Git fixtures using libgit2 (a test-only dependency),
 exercise the read-only Git CLI backend, render with Ratatui's test backend, and
 run the real binary under a Python 3 PTY. PTY checks cover Send, cancellation,
 stale snapshots, stdout isolation, and terminal restoration after SIGTERM.
-The extension's Node tests mock Ghostty automation but execute its generated
+The extension's Node tests mock Ghostty automation and the `rex` CLI but execute its generated
 shell wrapper and verify handoff, cancellation, cleanup, and shutdown behavior.
 Registration tests use fake homes and checkouts under `target/` and the installed
 Pi's real extension loader. They cover different paths, moved checkouts, `/reload`,

@@ -1,5 +1,6 @@
 // Run with: node --experimental-test-module-mocks --test index.test.mjs
-// Ghostty's native API is mocked; the generated shell wrapper executes for real.
+// Ghostty's native API and the rex CLI are mocked; the generated shell wrapper
+// executes for real.
 import assert from "node:assert/strict";
 import { execFile as realExecFile, spawn } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -12,6 +13,8 @@ import { fileURLToPath } from "node:url";
 
 // Exercise the macOS launcher on either supported host without live automation.
 Object.defineProperty(process, "platform", { value: "darwin" });
+// Tests may run inside Rex; individual tests opt into its launcher.
+delete process.env.REX_BLOCK;
 const checkout = fileURLToPath(new URL("../../", import.meta.url));
 const binary = path.join(checkout, "target", "release", "revisar");
 const realExec = promisify(realExecFile);
@@ -62,26 +65,26 @@ execFile[promisify.custom] = (file, args, options) => {
             assert(args[1].includes("set wait after command of cfg to false"));
             assert(args[1].includes("new tab in front window with configuration cfg"));
             scenario.command = args[2];
-            const script = scenario.command.match(/^\/bin\/sh '(.*)'$/)[1];
-            scenario.dir = path.dirname(script);
-            if (scenario.launchError) throw new Error("Automation denied");
-            const source = await readFile(script, "utf8");
-            assert(!source.includes("tuicr"));
-            assert(!source.includes("XDG_"));
-            assert(!source.includes("keystroke"));
-            if (scenario.onLaunch) {
-                await scenario.onLaunch();
-            } else {
-                const fake = path.join(scenario.dir, "fake.sh");
-                await writeFile(fake, scenario.program);
-                const executableWrapper = source.replace(quote(binary), `/bin/sh ${quote(fake)}`);
-                await writeFile(script, executableWrapper);
-                // Nonzero revisar status belongs in the marker, not Ghostty's
-                // process exit status. Even cancel/error must exit cleanly.
-                await realExec("/bin/sh", [script]);
-                scenario.status = await readFile(path.join(scenario.dir, "status"), "utf8");
-            }
+            await launch(scenario.command.match(/^\/bin\/sh '(.*)'$/)[1]);
             return { stdout: "review-tab-id\n", stderr: "" };
+        }
+        if (file === "rex") {
+            if (args[1] === "close") {
+                assert.deepEqual(args, ["window", "close", args[2]]);
+                scenario.closed.push(args[2]);
+                if (scenario.closeError) throw new Error("Close denied");
+                // Rex closes the tab itself when the wrapper exits.
+                if (scenario.rexTabGone)
+                    throw Object.assign(new Error("exit 3"), {
+                        stderr: `Error: window target "${args[2]}" not found\n`,
+                    });
+                return { stdout: "", stderr: "" };
+            }
+            assert.deepEqual(args.slice(0, 5), ["window", "new", "revisar", "-c", scenario.root]);
+            assert.deepEqual(args.slice(5, 8), ["--json", "--", "/bin/sh"]);
+            scenario.command = args.slice(7).join(" ");
+            await launch(args[8]);
+            return { stdout: JSON.stringify({ window_id: "window:review" }), stderr: "" };
         }
         await finished;
         throw new Error(`Unexpected command: ${file}: ${Buffer.concat(chunks)}`);
@@ -89,6 +92,27 @@ execFile[promisify.custom] = (file, args, options) => {
     pending.child = { stdin };
     return pending;
 };
+
+async function launch(script) {
+    scenario.dir = path.dirname(script);
+    if (scenario.launchError) throw new Error("Automation denied");
+    const source = await readFile(script, "utf8");
+    assert(!source.includes("tuicr"));
+    assert(!source.includes("XDG_"));
+    assert(!source.includes("keystroke"));
+    if (scenario.onLaunch) {
+        await scenario.onLaunch();
+    } else {
+        const fake = path.join(scenario.dir, "fake.sh");
+        await writeFile(fake, scenario.program);
+        const executableWrapper = source.replace(quote(binary), `/bin/sh ${quote(fake)}`);
+        await writeFile(script, executableWrapper);
+        // Nonzero revisar status belongs in the marker, not Ghostty's
+        // process exit status. Even cancel/error must exit cleanly.
+        await realExec("/bin/sh", [script]);
+        scenario.status = await readFile(path.join(scenario.dir, "status"), "utf8");
+    }
+}
 mock.module("node:child_process", { namedExports: { execFile, spawn } });
 const { default: extension } = await import("./index.ts");
 
@@ -168,6 +192,21 @@ test("explicit send delivers once, then removes transport", async (t) => {
     assert.equal(scenario.status, "0");
     assert.deepEqual(scenario.closed, ["review-tab-id"]);
     await assert.rejects(access(scenario.dir), { code: "ENOENT" });
+});
+
+test("inside Rex, reviews in a new Rex tab and tolerates it closing itself", async (t) => {
+    process.env.REX_BLOCK = "block:pi";
+    t.after(() => delete process.env.REX_BLOCK);
+    for (const rexTabGone of [false, true]) {
+        const h = await setup(t, { rexTabGone });
+        await h.run();
+        assert.deepEqual(h.sent, [{ text: "review feedback", options: { deliverAs: "followUp" } }]);
+        assert.equal(scenario.status, "0");
+        assert.deepEqual(scenario.closed, ["window:review"]);
+        assert(!h.notifications.some((n) => n.includes("Could not close")));
+        assert(h.statuses.some((s) => s?.includes("Rex")));
+        await assert.rejects(access(scenario.dir), { code: "ENOENT" });
+    }
 });
 
 test("cancel and error never deliver even if stdout contains text", async (t) => {

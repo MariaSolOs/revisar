@@ -68,7 +68,7 @@ finish() {
         mv -f ${quote(path.join(dir, "status.pending"))} ${quote(path.join(dir, "status"))}
     fi
     # Pi reads the real status above. A cancelled review is not a terminal
-    # failure: always let Ghostty's command finish successfully.
+    # failure: always let the terminal's command finish successfully.
     exit 0
 }
 trap finish 0
@@ -101,7 +101,39 @@ async function copyWayland(command: string): Promise<void> {
     }
 }
 
-async function openGhostty(script: string): Promise<string | undefined> {
+// Prefer Rex whenever Pi runs in one of its panes. Rex sets TERM_PROGRAM=rex,
+// but tmux or nested terminals may overwrite it, so rely on REX_BLOCK and only
+// rule it out when the variable has leaked into a Ghostty session.
+function inRex(): boolean {
+    return Boolean(process.env.REX_BLOCK) && process.env.TERM_PROGRAM !== "ghostty";
+}
+
+function terminalName(): string {
+    return inRex() ? "Rex" : "Ghostty";
+}
+
+// A stable handle for the review tab, so cleanup closes only that tab.
+type ReviewTab = { terminal: "ghostty" | "rex"; id: string };
+
+async function openTerminal(root: string, script: string): Promise<ReviewTab | undefined> {
+    if (inRex()) {
+        // `rex window new` opens a tab in Pi's own Rex session (the one holding
+        // $REX_BLOCK) and runs the wrapper as its program, so the tab closes
+        // when the review exits, like Ghostty's native launcher.
+        const result = await exec(
+            "rex",
+            ["window", "new", "revisar", "-c", root, "--json", "--", "/bin/sh", script],
+            { timeout: 10_000 },
+        );
+        let id: unknown;
+        try {
+            id = JSON.parse(result.stdout).window_id;
+        } catch {
+            // Reported below.
+        }
+        if (typeof id !== "string" || !id) throw new Error("Rex did not return the review tab ID");
+        return { terminal: "rex", id };
+    }
     if (process.platform === "darwin") {
         // Ghostty 1.3's native API runs the wrapper as the tab's command, not
         // as text pasted into a shell. Keep the stable ID so cleanup can close
@@ -125,7 +157,7 @@ end run`,
         );
         const tabId = result.stdout.trim();
         if (!tabId) throw new Error("Ghostty did not return the review tab ID");
-        return tabId;
+        return { terminal: "ghostty", id: tabId };
     } else if (process.platform === "linux") {
         // Replace the new tab's shell so it exits when the wrapper finishes.
         await copyWayland(`exec /bin/sh ${quote(script)}`);
@@ -135,8 +167,26 @@ end run`,
         await sleep(100);
         await run("hyprctl", ["dispatch", "sendshortcut", ",Return,activewindow"]);
     } else {
-        throw new Error("The revisar extension requires macOS or Linux/Hyprland with Ghostty");
+        throw new Error(
+            "The revisar extension requires Rex, or macOS or Linux/Hyprland with Ghostty",
+        );
     }
+}
+
+async function closeRexTab(windowId: string): Promise<void> {
+    // Rex normally closes the tab itself once the wrapper exits; a missing
+    // window is expected, not a failure.
+    try {
+        await exec("rex", ["window", "close", windowId], { timeout: 10_000 });
+    } catch (error) {
+        if (/not found/.test(String((error as { stderr?: unknown }).stderr ?? ""))) return;
+        throw error;
+    }
+}
+
+async function closeTerminalTab(tab: ReviewTab): Promise<void> {
+    if (tab.terminal === "rex") await closeRexTab(tab.id);
+    else await closeGhosttyTab(tab.id);
 }
 
 async function closeGhosttyTab(tabId: string): Promise<void> {
@@ -178,10 +228,10 @@ export default function revisarExtension(pi: ExtensionAPI) {
 
     pi.registerCommand("revisar", {
         description:
-            "Review working-tree and branch changes in a Ghostty tab. Send passes comments directly to this agent; cancel discards them. Usage: /revisar [--repo <path>]",
+            "Review working-tree and branch changes in a Ghostty or Rex tab. Send passes comments directly to this agent; cancel discards them. Usage: /revisar [--repo <path>]",
         handler: async (args, ctx) => {
             if (ctx.mode !== "tui") {
-                ctx.ui.notify("/revisar requires interactive Pi and Ghostty", "error");
+                ctx.ui.notify("/revisar requires interactive Pi in Ghostty or Rex", "error");
                 return;
             }
             let repo: string | undefined;
@@ -215,7 +265,7 @@ export default function revisarExtension(pi: ExtensionAPI) {
             const signal = review.controller.signal;
             const sessionId = ctx.sessionManager.getSessionId();
             let feedback: string | undefined;
-            let tabId: string | undefined;
+            let tab: ReviewTab | undefined;
             let handedOff = false;
             try {
                 if (repo) {
@@ -280,8 +330,8 @@ export default function revisarExtension(pi: ExtensionAPI) {
                     mode: 0o700,
                 });
                 signal.throwIfAborted();
-                ctx.ui.setStatus("revisar", "Opening revisar in Ghostty...");
-                tabId = await openGhostty(script);
+                ctx.ui.setStatus("revisar", `Opening revisar in ${terminalName()}...`);
+                tab = await openTerminal(root, script);
                 const startDeadline = Date.now() + START_TIMEOUT;
                 const reviewDeadline = Date.now() + REVIEW_TIMEOUT;
                 let started = false;
@@ -297,11 +347,16 @@ export default function revisarExtension(pi: ExtensionAPI) {
                     }
                     if (!started && (await readOptional(path.join(dir, "started"))) !== undefined) {
                         started = true;
-                        ctx.ui.setStatus("revisar", "Reviewing in Ghostty - S sends, q cancels");
+                        ctx.ui.setStatus(
+                            "revisar",
+                            `Reviewing in ${terminalName()} - S sends, q cancels`,
+                        );
                     }
                     if (!started && Date.now() >= startDeadline) {
                         throw new Error(
-                            "Ghostty did not start revisar. On macOS, check Ghostty Automation permission; on Linux, check the alt+shift+t/p bindings. No feedback sent.",
+                            inRex()
+                                ? "Rex did not start revisar. No feedback sent."
+                                : "Ghostty did not start revisar. On macOS, check Ghostty Automation permission; on Linux, check the alt+shift+t/p bindings. No feedback sent.",
                         );
                     }
                     if (Date.now() >= reviewDeadline) {
@@ -343,9 +398,9 @@ export default function revisarExtension(pi: ExtensionAPI) {
                     ctx.ui.notify(`revisar: ${(error as Error).message}`, "error");
                 }
             } finally {
-                if (tabId) {
+                if (tab) {
                     try {
-                        await closeGhosttyTab(tabId);
+                        await closeTerminalTab(tab);
                     } catch (error) {
                         if (!signal.aborted)
                             ctx.ui.notify(
